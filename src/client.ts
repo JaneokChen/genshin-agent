@@ -5,30 +5,55 @@ const base = "http://127.0.0.1:3000";
 const authHints: Record<string, string> = {
   PASSWORD_TOO_SHORT: "密码太短，至少 8 位",
   PASSWORD_TOO_LONG: "密码太长",
-  INVALID_EMAIL: "邮箱格式不对",
-  USER_ALREADY_EXISTS: "这个邮箱已经注册过了",
-  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "这个邮箱已经注册过了",
-  INVALID_EMAIL_OR_PASSWORD: "邮箱或密码不对",
+  REGISTER_INVALID_PASSWORD: "密码不符合要求",
+  REGISTER_USER_ALREADY_EXISTS: "这个邮箱已经注册过了",
+  LOGIN_BAD_CREDENTIALS: "邮箱或密码不对",
 };
 
-async function authCall(path: string, body: Record<string, string>) {
-  const resp = await fetch(`${base}${path}`, {
+function authHint(payload: unknown): string {
+  if (!payload || typeof payload !== "object" || !("detail" in payload)) return "登录没有成功";
+  const detail = payload.detail;
+  if (typeof detail === "string" && authHints[detail]) return authHints[detail];
+  if (detail && typeof detail === "object" && "reason" in detail) {
+    const reason = String(detail.reason ?? "");
+    if (authHints[reason]) return authHints[reason];
+  }
+  if (Array.isArray(detail)) return "邮箱格式不对";
+  return "登录没有成功";
+}
+
+async function showAuthError(resp: Response) {
+  const text = await resp.text();
+  try {
+    console.log(authHint(JSON.parse(text)));
+  } catch {
+    console.log(text || "登录没有成功");
+  }
+}
+
+async function registerUser(email: string, password: string) {
+  const resp = await fetch(`${base}/auth/register`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ email, password }),
   });
-  const token = resp.headers.get("set-auth-token");
-  if (resp.ok && token) return token;
-  const text = await resp.text();
-  let hint = "登录没有成功";
-  try {
-    const payload = JSON.parse(text) as { code?: string; message?: string };
-    if (payload.code && authHints[payload.code]) hint = authHints[payload.code];
-    else if (payload.message) hint = payload.message;
-  } catch {
-    if (text) hint = text;
+  if (resp.ok) return true;
+  await showAuthError(resp);
+  return false;
+}
+
+async function loginUser(email: string, password: string) {
+  const resp = await fetch(`${base}/auth/jwt/login`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ username: email, password }),
+  });
+  if (resp.ok) {
+    const payload = (await resp.json()) as { access_token?: string };
+    if (payload.access_token) return payload.access_token;
+  } else {
+    await showAuthError(resp);
   }
-  console.log(hint);
   return null;
 }
 
@@ -139,16 +164,12 @@ while (!token) {
   while (mode !== "login" && mode !== "register") {
     mode = await rl.question("login / register: ");
   }
+  const email = await rl.question("email: ");
+  const password = await rl.question("password: ");
   if (mode === "register") {
-    const name = await rl.question("name: ");
-    const email = await rl.question("email: ");
-    const password = await rl.question("password: ");
-    token = await authCall("/api/auth/sign-up/email", { name, email, password });
-  } else {
-    const email = await rl.question("email: ");
-    const password = await rl.question("password: ");
-    token = await authCall("/api/auth/sign-in/email", { email, password });
+    if (!(await registerUser(email, password))) continue;
   }
+  token = await loginUser(email, password);
 }
 console.log("已登录。直接说话会新建聊天。/chats 看已有聊天，/use 聊天id 接上，/new 换一个，exit 退出。");
 
