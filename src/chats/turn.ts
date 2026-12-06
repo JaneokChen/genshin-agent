@@ -25,7 +25,7 @@ export async function runTurn(
       append(userId, chatId, message);
     }, async () => {
       await send("summarize", { text: "context summarized" }); // 告诉客户端 消息被总结
-    });
+    }, chatId);
     logLine(`本轮响应回复 --- ${answer}`);
     await send("done", { seq: nextSeq(chat), text: answer });
     console.log(`用户 ${userId} 聊天 ${chatId} 本轮结束`);

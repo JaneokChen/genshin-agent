@@ -15,16 +15,20 @@ export type ToolDefinition = OpenAI.Chat.ChatCompletionFunctionTool;
 // deepseek 为什么是 openai?  openai定义了一套 llm 的交互标准 然后 deepseek实现了这套标准
 const client = new OpenAI({
   apiKey: process.env.DEEPSEEK_API_KEY,
-  baseURL: "https://api.deepseek.com", // 是 deepseek 的地址
+  baseURL: "https://opencode.ai/inference/go/openai/v1", // OpenCode Go 的 OpenAI 兼容端点（不是 DeepSeek 官方地址）
 });
+
+// OpenCode Go 要求每个会话带一个稳定的 session id，用于路由和 prompt 缓存；没有归属时退化成进程级 id。
+const fallbackSession = crypto.randomUUID();
 
 export async function callModel(
   messages: Message[],
   tools?: ToolDefinition[],
   onDelta?: (text: string) => void | Promise<void>,
+  sessionId: string = fallbackSession,
 ) {
   const request = {
-    model: "deepseek-flash", //调用的 llm 模型
+    model: "deepseek-v4.1-flash", //调用的 llm 模型
     messages, // 刚刚那个数组 [{role: system, content: 提示词}, { role: user, content: 钟离的圣遗物搭配 }]
     tools,
     thinking: { type: "disabled" as const },
@@ -32,7 +36,9 @@ export async function callModel(
     stream_options: { include_usage: true } // 在流式模式下统计对应的 token
   };
   // 就是在和 deepseek的 llm 交互
-  const stream = await client.chat.completions.create(request); // 一条流 我们需要不断的去监听这个流送过来的内容块
+  const stream = await client.chat.completions.create(request, {
+    headers: { "x-opencode-session": sessionId },
+  }); // 一条流 我们需要不断的去监听这个流送过来的内容块
 
   // 在单个请求中的变量存储信息
   // 一块一块的 content 交给调用方，拼进历史的必须是完整的一句话

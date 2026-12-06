@@ -8,7 +8,7 @@ const maxSteps = 5;
 const keep = 6; // 留下最近 6 条对话记录
 
 // 原文还在 chat_messages。这里只改这一次送给模型的 histories。
-async function compress(histories: Message[], onSummarize?: () => void | Promise<void>) {
+async function compress(histories: Message[], onSummarize?: () => void | Promise<void>, sessionId?: string) {
   if (histories.length <= keep) return histories; // 如果历史记录的长度还不满足 keep的数量 就不需要做压缩
   // 根据用户的 messages 数量来决定是否压缩 6 条消息 上下文 50k, 1k, 
   // claude code 计算详细的 token 消耗 当 token 数量真正到达 40k 的时候进行压缩
@@ -30,7 +30,7 @@ async function compress(histories: Message[], onSummarize?: () => void | Promise
     // 我们 agent工程师写给ai对不对
     { role: "system", content: "把下面的旧对话收成一段。留下角色名、已经查到的资料、用户还没问完的问题。不要编。" },
     { role: "user", content: JSON.stringify(older) },
-  ]);
+  ], undefined, undefined, sessionId);
 
   return [
     { role: "user" as const, content: "此前对话摘要：" + (message.content ?? "") },
@@ -43,11 +43,12 @@ export async function reply(
   onDelta?: (text: string) => void | Promise<void>,
   onMessage?: (message: Message) => void,
   onSummarize?: () => void | Promise<void>,
+  sessionId?: string,
 ) {
   // reply 会在每次用户提问的时候被调用 histories里已经包含了用户最新的问题
   const messages: Message[] = [
     { role: "system", content: SYSTEM_PROMPT },
-    ...await compress(histories, onSummarize), // 真正到达临界点的时候才会有意义吧
+    ...await compress(histories, onSummarize, sessionId), // 真正到达临界点的时候才会有意义吧
   ];
 
   let steps = 0;
@@ -55,7 +56,7 @@ export async function reply(
     steps += 1;
     if (steps > maxSteps) return "查了几次还没写完，换个问法再试一次";
 
-    const { message, finishReason } = await callModel(messages, tools, onDelta);
+    const { message, finishReason } = await callModel(messages, tools, onDelta, sessionId);
     messages.push(message);
     onMessage?.(message);
 
@@ -92,7 +93,7 @@ export async function reply(
 
     steps += 1;
     if (steps > maxSteps) return "查了几次还没写完，换个问法再试一次";
-    const final = await callModel(messages, undefined, onDelta);
+    const final = await callModel(messages, undefined, onDelta, sessionId);
     messages.push(final.message);
     onMessage?.(final.message);
     return final.message.content ?? "";
