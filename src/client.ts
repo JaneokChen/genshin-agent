@@ -5,21 +5,17 @@ const base = "http://127.0.0.1:3000";
 const authHints: Record<string, string> = {
   PASSWORD_TOO_SHORT: "密码太短，至少 8 位",
   PASSWORD_TOO_LONG: "密码太长",
-  REGISTER_INVALID_PASSWORD: "密码不符合要求",
-  REGISTER_USER_ALREADY_EXISTS: "这个邮箱已经注册过了",
-  LOGIN_BAD_CREDENTIALS: "邮箱或密码不对",
+  INVALID_EMAIL_OR_PASSWORD: "邮箱或密码不对",
+  USER_ALREADY_EXISTS: "这个邮箱已经注册过了",
+  INVALID_EMAIL: "邮箱格式不对",
 };
 
 function authHint(payload: unknown): string {
-  if (!payload || typeof payload !== "object" || !("detail" in payload)) return "登录没有成功";
-  const detail = payload.detail;
-  if (typeof detail === "string" && authHints[detail]) return authHints[detail];
-  if (detail && typeof detail === "object" && "reason" in detail) {
-    const reason = String(detail.reason ?? "");
-    if (authHints[reason]) return authHints[reason];
-  }
-  if (Array.isArray(detail)) return "邮箱格式不对";
-  return "登录没有成功";
+  if (!payload || typeof payload !== "object") return "登录没有成功";
+  const code = "code" in payload ? String(payload.code ?? "") : "";
+  if (authHints[code]) return authHints[code];
+  const message = "message" in payload ? String(payload.message ?? "") : "";
+  return message || "登录没有成功";
 }
 
 async function showAuthError(resp: Response) {
@@ -31,11 +27,11 @@ async function showAuthError(resp: Response) {
   }
 }
 
-async function registerUser(email: string, password: string) {
-  const resp = await fetch(`${base}/auth/register`, {
+async function registerUser(name: string, email: string, password: string) {
+  const resp = await fetch(`${base}/api/auth/sign-up/email`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ name, email, password }),
   });
   if (resp.ok) return true;
   await showAuthError(resp);
@@ -43,14 +39,17 @@ async function registerUser(email: string, password: string) {
 }
 
 async function loginUser(email: string, password: string) {
-  const resp = await fetch(`${base}/auth/jwt/login`, {
+  const resp = await fetch(`${base}/api/auth/sign-in/email`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ username: email, password }),
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password }),
   });
   if (resp.ok) {
-    const payload = (await resp.json()) as { access_token?: string };
-    if (payload.access_token) return payload.access_token;
+    // Better Auth 把登录凭证放在响应头，Bearer 插件靠它认人。
+    const token = resp.headers.get("set-auth-token");
+    if (token) return token;
+    const payload = (await resp.json()) as { token?: string };
+    if (payload.token) return payload.token;
   } else {
     await showAuthError(resp);
   }
@@ -164,10 +163,12 @@ while (!token) {
   while (mode !== "login" && mode !== "register") {
     mode = await rl.question("login / register: ");
   }
-  const email = await rl.question("email: ");
+  const nameInput = mode === "register" ? await rl.question("name: ") : "";
+  const email = (await rl.question("email: ")).trim();
   const password = await rl.question("password: ");
   if (mode === "register") {
-    if (!(await registerUser(email, password))) continue;
+    const name = nameInput.trim() || email.split("@")[0] || "user";
+    if (!(await registerUser(name, email, password))) continue;
   }
   token = await loginUser(email, password);
 }
